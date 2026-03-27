@@ -1,0 +1,123 @@
+openapi: 3.0.3
+info:
+  title: Utilization Review Platform API
+  version: 1.0.0
+  description: |
+    API-first utilization review service. External integrators send `X-API-Key`.
+    Internal dashboard users obtain a JWT via `POST /auth/login` and call `/internal/*` and admin `/platforms/*`.
+
+    **Live spec:** run the backend and open `/docs` or `/openapi.json` for the generated Swagger document.
+servers:
+  - url: http://localhost:4000/api/v1
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - ApiKeyAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      summary: Health (root server)
+  /auth/login:
+    post:
+      security: []
+      summary: Internal dashboard login
+  /authorizations:
+    post:
+      summary: Submit authorization request
+    get:
+      summary: List requests for tenant
+  /authorizations/{id}:
+    get:
+      summary: Get request with reviews and appeals
+    patch:
+      summary: Update clinical data (DRAFT/PENDED)
+    delete:
+      summary: Cancel undecided request
+  /authorizations/{id}/status:
+    get:
+      summary: Lightweight status polling
+  /authorizations/{id}/documents:
+    post:
+      summary: Attach supporting document (multipart file field `file`)
+  /authorizations/{id}/reviews:
+    post:
+      summary: Create clinical review
+    get:
+      summary: List reviews
+  /reviews/{reviewId}:
+    patch:
+      summary: Update draft review
+  /reviews/{reviewId}/decision:
+    post:
+      summary: Finalize decision (webhook `decision.issued`)
+  /authorizations/{id}/appeals:
+    post:
+      summary: File appeal
+    get:
+      summary: List appeals
+  /appeals/{appealId}/decision:
+    patch:
+      summary: Record appeal outcome
+  /criteria-sets:
+    get:
+      summary: List criteria catalog
+  /service-types:
+    get:
+      summary: Supported service types
+  /denial-reasons:
+    get:
+      summary: Coded denial reasons
+  /platforms:
+    post:
+      security:
+        - BearerAuth: []
+      summary: Register API tenant (ADMIN)
+  /platforms/{id}/usage:
+    get:
+      security:
+        - BearerAuth: []
+      summary: API usage metrics
+  /platforms/{id}/rotate-key:
+    post:
+      security:
+        - BearerAuth: []
+      summary: Rotate API key
+  /internal/worklist:
+    get:
+      security:
+        - BearerAuth: []
+      summary: Reviewer queue ordered by SLA
+  /internal/authorizations/{id}:
+    get:
+      security:
+        - BearerAuth: []
+      summary: Full case view (cross-tenant for clinical staff)
+  /internal/authorizations/{id}/claim-review:
+    post:
+      security:
+        - BearerAuth: []
+      summary: Claim case and open review
+  /internal/reviews/{reviewId}/decision:
+    post:
+      security:
+        - BearerAuth: []
+      summary: Finalize from dashboard
+  /internal/analytics/summary:
+    get:
+      security:
+        - BearerAuth: []
+      summary: Dashboard metrics
+  /internal/audit:
+    get:
+      security:
+        - BearerAuth: []
+      summary: Audit trail query

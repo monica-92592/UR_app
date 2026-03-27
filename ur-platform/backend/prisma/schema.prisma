@@ -1,0 +1,272 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ─────────────────────────────────────────────────────────────
+
+enum AuthorizationStatus {
+  DRAFT
+  SUBMITTED
+  IN_REVIEW
+  PENDED
+  APPROVED
+  DENIED
+  PARTIAL_APPROVAL
+  REFERRED_TO_PHYSICIAN
+  CANCELLED
+  EXPIRED
+}
+
+enum RequestType {
+  PROSPECTIVE
+  CONCURRENT
+  RETROSPECTIVE
+}
+
+enum ServiceType {
+  INPATIENT
+  OUTPATIENT
+  SKILLED_NURSING
+  HOME_HEALTH
+  DME
+  BEHAVIORAL_HEALTH
+  HOSPICE
+  OTHER
+}
+
+enum Urgency {
+  ROUTINE
+  URGENT
+  EMERGENT
+}
+
+enum ReviewDecision {
+  APPROVED
+  DENIED
+  PENDED
+  PARTIAL_APPROVAL
+  REFERRED_TO_PHYSICIAN
+}
+
+enum AppealLevel {
+  FIRST
+  SECOND
+  EXTERNAL
+}
+
+enum AppealDecision {
+  PENDING
+  UPHELD
+  OVERTURNED
+  WITHDRAWN
+}
+
+enum PlatformType {
+  EHR
+  PAYER
+  HOSPITAL
+  TPA
+  CLEARINGHOUSE
+}
+
+enum UserRole {
+  ADMIN
+  REVIEWER_RN
+  REVIEWER_MD
+  READ_ONLY
+}
+
+enum ReviewerQueue {
+  RN
+  MD
+  AUTO
+}
+
+enum CriteriaSet {
+  MCG
+  INTERQUAL
+  CUSTOM
+}
+
+// ─── Platform (API tenants) ────────────────────────────────────────────
+
+model Platform {
+  id                 String       @id @default(uuid())
+  name               String
+  apiKeyHash         String       @map("api_key_hash")
+  webhookUrl         String?      @map("webhook_url")
+  webhookSecret      String?      @map("webhook_secret")
+  allowedScopes      String[]     @default([]) @map("allowed_scopes")
+  rateLimitPerHour   Int          @default(1000) @map("rate_limit_per_hour")
+  platformType       PlatformType @map("platform_type")
+  denialLetterConfig Json?        @map("denial_letter_config")
+  autoApprovalRules  Json?        @map("auto_approval_rules")
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
+
+  authorizations AuthorizationRequest[]
+  apiUsageLogs   ApiUsageLog[]
+
+  @@map("platforms")
+}
+
+// ─── Internal users (JWT dashboard) ────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  displayName  String   @map("display_name")
+  role         UserRole
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  reviews ClinicalReview[] @relation("ReviewerReviews")
+
+  @@map("users")
+}
+
+// ─── Authorization request ─────────────────────────────────────────────
+
+model AuthorizationRequest {
+  id                  String                @id @default(uuid())
+  externalId          String?               @map("external_id")
+  platformId          String                @map("platform_id")
+  status              AuthorizationStatus   @default(DRAFT)
+  patientId           String                @map("patient_id")
+  providerId          String                @map("provider_id")
+  facilityId          String?               @map("facility_id")
+  requestType         RequestType           @map("request_type")
+  serviceType         ServiceType           @map("service_type")
+  requestedProcedures Json                  @map("requested_procedures")
+  diagnosisCodes      String[]              @map("diagnosis_codes")
+  admissionDate       DateTime?             @map("admission_date") @db.Date
+  dischargeDate       DateTime?             @map("discharge_date") @db.Date
+  urgency             Urgency
+  clinicalNotesEnc    String?               @map("clinical_notes_enc")
+  supportingDocuments Json                  @default("[]") @map("supporting_documents")
+  createdAt           DateTime              @default(now()) @map("created_at")
+  updatedAt           DateTime              @updatedAt @map("updated_at")
+  submittedAt         DateTime?             @map("submitted_at")
+
+  slaDueAt       DateTime?      @map("sla_due_at")
+  slaEscalated75 Boolean        @default(false) @map("sla_escalated_75")
+  slaEscalated100 Boolean       @default(false) @map("sla_escalated_100")
+  reviewerQueue  ReviewerQueue? @map("reviewer_queue")
+
+  platform Platform @relation(fields: [platformId], references: [id], onDelete: Cascade)
+
+  reviews  ClinicalReview[]
+  appeals   AppealRequest[]
+  auditLogs AuditLog[]
+
+  @@unique([platformId, externalId])
+  @@index([platformId, status])
+  @@index([slaDueAt])
+  @@map("authorization_requests")
+}
+
+// ─── Clinical review ───────────────────────────────────────────────────
+
+model ClinicalReview {
+  id                      String           @id @default(uuid())
+  authorizationRequestId  String           @map("authorization_request_id")
+  reviewerId              String?          @map("reviewer_id")
+  reviewType              String           @map("review_type")
+  clinicalCriteria        Json             @map("clinical_criteria")
+  decision                ReviewDecision?
+  decisionReason          String?          @map("decision_reason")
+  denyReasonCode          String?          @map("deny_reason_code")
+  denyReasonText          String?          @map("deny_reason_text")
+  approvedDays            Int?             @map("approved_days")
+  approvedProcedures      Json?            @map("approved_procedures")
+  notesEnc                String?          @map("notes_enc")
+  finalizedAt             DateTime?        @map("finalized_at")
+  isFinal                 Boolean          @default(false) @map("is_final")
+  createdAt               DateTime         @default(now()) @map("created_at")
+  updatedAt               DateTime         @updatedAt @map("updated_at")
+
+  completedAt DateTime? @map("completed_at")
+
+  authorization AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: Cascade)
+  reviewer      User?                 @relation("ReviewerReviews", fields: [reviewerId], references: [id])
+
+  @@index([authorizationRequestId])
+  @@index([reviewerId])
+  @@map("clinical_reviews")
+}
+
+// ─── Appeal ────────────────────────────────────────────────────────────
+
+model AppealRequest {
+  id                     String         @id @default(uuid())
+  authorizationRequestId String         @map("authorization_request_id")
+  level                  AppealLevel
+  submittedBy            String         @map("submitted_by")
+  submittedAt            DateTime       @default(now()) @map("submitted_at")
+  dueDate                DateTime?      @map("due_date") @db.Date
+  decision               AppealDecision @default(PENDING)
+
+  authorization AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: Cascade)
+
+  @@index([authorizationRequestId])
+  @@map("appeal_requests")
+}
+
+// ─── Audit log ─────────────────────────────────────────────────────────
+
+model AuditLog {
+  id                     String   @id @default(uuid())
+  authorizationRequestId String?  @map("authorization_request_id")
+  actorType              String   @map("actor_type")
+  actorId                String?  @map("actor_id")
+      // actorType: PLATFORM_API | USER | SYSTEM
+  action                 String
+  resource               String
+  previousState          Json?    @map("previous_state")
+  newState               Json?    @map("new_state")
+  ipAddress              String?  @map("ip_address")
+  userAgent              String?  @map("user_agent")
+  metadata               Json?
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  authorization AuthorizationRequest? @relation(fields: [authorizationRequestId], references: [id], onDelete: SetNull)
+
+  @@index([authorizationRequestId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
+
+// ─── Reference: denial reasons (coded) ─────────────────────────────────
+
+model DenialReason {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  label     String
+  category  String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("denial_reasons")
+}
+
+// ─── API usage (per platform, hourly buckets optional) ─────────────────
+
+model ApiUsageLog {
+  id         String   @id @default(uuid())
+  platformId String   @map("platform_id")
+  method     String
+  path       String
+  statusCode Int      @map("status_code")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  platform Platform @relation(fields: [platformId], references: [id], onDelete: Cascade)
+
+  @@index([platformId, createdAt])
+  @@map("api_usage_logs")
+}
